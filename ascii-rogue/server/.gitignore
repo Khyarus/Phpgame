@@ -1,0 +1,87 @@
+# ==========================================
+# NODE / FRONTEND (React + Vite + TypeScript)
+# ==========================================
+
+# dependências e builds
+/node_modules/
+dist/
+build/
+
+# arquivos temporários
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.DS_Store
+
+# cache do Vite / React
+.vite/
+vite.config.ts.timestamp-*
+*.tsbuildinfo
+
+# configs locais do VSCode / IDE
+.vscode/
+.idea/
+*.swp
+
+# arquivos de ambiente (NUNCA versionar credenciais)
+.env
+.env.*
+
+# ==========================================
+# PHP / BACKEND
+# ==========================================
+
+# dependências PHP
+/vendor/
+
+# logs e caches do PHP
+/storage/
+cache/
+logs/
+tmp/
+*.log
+
+# estado do jogo salvo localmente
+/var/last_state.json
+/var/*.json
+/var/*.sqlite
+/var/*.db
+
+# uploads, saves, etc
+/uploads/
+*.save
+*.bak
+
+# ==========================================
+# SISTEMA / OUTROS
+# ==========================================
+
+# arquivos de sistema
+Thumbs.db
+ehthumbs.db
+Icon?
+*.lnk
+
+# arquivos do XAMPP, Apache ou temp
+xampp/
+.htaccess~
+*.tmp
+
+# ==========================================
+# OPÇÕES EXTRAS (opcional)
+# ==========================================
+
+# backups e exports
+*.zip
+*.tar
+*.tar.gz
+
+# cache do npm ou composer
+.cache/
+composer.lock
+
+# Evita subir configs pessoais
+*.local
+*.env.local

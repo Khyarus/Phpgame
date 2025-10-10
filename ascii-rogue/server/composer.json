@@ -1,0 +1,9 @@
+{
+  "autoload": {
+    "psr-4": {
+      "Game\\": "src/Game/",
+      "Http\\": "src/Http/",
+      "Storage\\": "src/Storage/"
+    }
+  }
+}
