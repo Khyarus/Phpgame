@@ -1,21 +1,87 @@
-# the composer package lock file and install directory
-# Commit your application's lock file http://getcomposer.org/doc/01-basic-usage.md#composer-lock-the-lock-file
-# You may choose to ignore a library lock file http://getcomposer.org/doc/02-libraries.md#lock-file
-# /composer.lock
-/fuel/vendor
+# ==========================================
+# NODE / FRONTEND (React + Vite + TypeScript)
+# ==========================================
 
-# the fuelphp document
-/docs/
+# dependências e builds
+/node_modules/
+dist/
+build/
 
-# you may install these packages with `oil package`.
-# http://fuelphp.com/docs/packages/oil/package.html
-# /fuel/packages/auth/
-# /fuel/packages/email/
-# /fuel/packages/oil/
-# /fuel/packages/orm/
-# /fuel/packages/parser/
+# arquivos temporários
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.DS_Store
 
-# dynamically generated files
-/fuel/app/logs/*/*/*
-/fuel/app/cache/*/*
-/fuel/app/config/crypt.php
+# cache do Vite / React
+.vite/
+vite.config.ts.timestamp-*
+*.tsbuildinfo
+
+# configs locais do VSCode / IDE
+.vscode/
+.idea/
+*.swp
+
+# arquivos de ambiente (NUNCA versionar credenciais)
+.env
+.env.*
+
+# ==========================================
+# PHP / BACKEND
+# ==========================================
+
+# dependências PHP
+/vendor/
+
+# logs e caches do PHP
+/storage/
+cache/
+logs/
+tmp/
+*.log
+
+# estado do jogo salvo localmente
+/var/last_state.json
+/var/*.json
+/var/*.sqlite
+/var/*.db
+
+# uploads, saves, etc
+/uploads/
+*.save
+*.bak
+
+# ==========================================
+# SISTEMA / OUTROS
+# ==========================================
+
+# arquivos de sistema
+Thumbs.db
+ehthumbs.db
+Icon?
+*.lnk
+
+# arquivos do XAMPP, Apache ou temp
+xampp/
+.htaccess~
+*.tmp
+
+# ==========================================
+# OPÇÕES EXTRAS (opcional)
+# ==========================================
+
+# backups e exports
+*.zip
+*.tar
+*.tar.gz
+
+# cache do npm ou composer
+.cache/
+composer.lock
+
+# Evita subir configs pessoais
+*.local
+*.env.local
