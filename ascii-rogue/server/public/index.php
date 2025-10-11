@@ -30,6 +30,7 @@ function generateMap(int $seed, int $width = 1000, int $height = 1000): string {
 }
 
 switch ($path) {
+
     case '/':
         echo json_encode([
             "ok" => true,
@@ -65,7 +66,7 @@ switch ($path) {
 
         file_put_contents($statePath, json_encode($state, JSON_PRETTY_PRINT));
 
-        // janela inicial (15x15 centrada no player)
+        // recorte inicial
         $viewW = 15;
         $viewH = 15;
         $px = $state["player"]["x"];
@@ -82,15 +83,11 @@ switch ($path) {
         }
         $visibleMap = implode("\n", $view);
 
-        $relX = intdiv($viewW, 2);
-        $relY = intdiv($viewH, 2);
-        $save_id = uniqid("save_", true);
-
         echo json_encode([
             "ok" => true,
-            "save_id" => $save_id,
+            "save_id" => uniqid("save_", true),
             "full_state" => [
-                "player" => ["x" => $relX, "y" => $relY, "hp" => 10],
+                "player" => ["x" => intdiv($viewW, 2), "y" => intdiv($viewH, 2), "hp" => 10],
                 "map" => $visibleMap,
                 "seed" => $seed,
                 "state_version" => 1,
@@ -117,15 +114,17 @@ switch ($path) {
         }
 
         $state = json_decode(file_get_contents($statePath), true);
+        $state["enemies"] = $state["enemies"] ?? [];
+        $state["powerups"] = $state["powerups"] ?? [];
         $mapRows = explode("\n", $state["map"]);
 
+        // --- ação do jogador ---
         foreach ($actions as $a) {
             if ($a["type"] === "MOVE") {
                 $dx = $a["dx"] ?? 0;
                 $dy = $a["dy"] ?? 0;
                 $nx = $state["player"]["x"] + $dx;
                 $ny = $state["player"]["y"] + $dy;
-
                 if ($ny >= 0 && $ny < count($mapRows) && $nx >= 0 && $nx < strlen($mapRows[$ny])) {
                     if ($mapRows[$ny][$nx] !== "#") {
                         $state["player"]["x"] = $nx;
@@ -141,32 +140,136 @@ switch ($path) {
             }
         }
 
-        // câmera 15x15
-        $viewW = 15;
-        $viewH = 15;
+        // --- define janela visível ---
         $px = $state["player"]["x"];
         $py = $state["player"]["y"];
+        $viewW = 15;
+        $viewH = 15;
+        $halfW = intdiv($viewW, 2);
+        $halfH = intdiv($viewH, 2);
+        $minX = max(1, $px - $halfW);
+        $maxX = min(strlen($mapRows[0]) - 2, $px + $halfW);
+        $minY = max(1, $py - $halfH);
+        $maxY = min(count($mapRows) - 2, $py + $halfH);
+
+        // --- spawn de inimigos e powerups nas bordas ---
+        // inimigos
+        if (mt_rand(1, 100) <= 3) {
+            $sides = [[0,1],[0,-1],[1,0],[-1,0]];
+            for ($i = 0; $i < 30; $i++) {
+                $side = $sides[array_rand($sides)];
+                $x = $px + $side[0] * $halfW;
+                $y = $py + $side[1] * $halfH;
+                $x = max(1, min(strlen($mapRows[0]) - 2, $x + mt_rand(-2, 2)));
+                $y = max(1, min(count($mapRows) - 2, $y + mt_rand(-2, 2)));
+                if ($mapRows[$y][$x] === ".") {
+                    $state["enemies"][] = ["x" => $x, "y" => $y];
+                    $state["log"][] = "👁️ Um inimigo surgiu na borda da sua visão!";
+                    break;
+                }
+            }
+        }
+
+        // powerups
+        if (mt_rand(1, 100) <= 2) {
+            $sides = [[0,1],[0,-1],[1,0],[-1,0]];
+            for ($i = 0; $i < 30; $i++) {
+                $side = $sides[array_rand($sides)];
+                $x = $px + $side[0] * $halfW;
+                $y = $py + $side[1] * $halfH;
+                $x = max(1, min(strlen($mapRows[0]) - 2, $x + mt_rand(-2, 2)));
+                $y = max(1, min(count($mapRows) - 2, $y + mt_rand(-2, 2)));
+                if ($mapRows[$y][$x] === ".") {
+                    $state["powerups"][] = ["x" => $x, "y" => $y];
+                    $state["log"][] = "✨ Um brilho dourado aparece nas bordas do seu campo de visão...";
+                    break;
+                }
+            }
+        }
+
+        // --- movimento dos inimigos ---
+        $newEnemies = [];
+        foreach ($state["enemies"] as $e) {
+            $dx = $state["player"]["x"] <=> $e["x"];
+            $dy = $state["player"]["y"] <=> $e["y"];
+            $nx = $e["x"] + $dx;
+            $ny = $e["y"] + $dy;
+            if ($mapRows[$ny][$nx] !== "#") {
+                $e["x"] = $nx;
+                $e["y"] = $ny;
+            }
+            if ($e["x"] === $state["player"]["x"] && $e["y"] === $state["player"]["y"]) {
+                $state["player"]["hp"] -= 1;
+                $state["log"][] = "💀 Um inimigo te atingiu!";
+            } else {
+                $newEnemies[] = $e;
+            }
+        }
+        $state["enemies"] = $newEnemies;
+
+        // --- coleta de power-up ---
+        $newPowerups = [];
+        foreach ($state["powerups"] as $p) {
+            if ($p["x"] === $state["player"]["x"] && $p["y"] === $state["player"]["y"]) {
+                $state["log"][] = "💥 Você pegou o poder dourado! Todos os inimigos próximos foram destruídos!";
+                $px = $state["player"]["x"];
+                $py = $state["player"]["y"];
+                $state["enemies"] = array_filter($state["enemies"], function($e) use ($px, $py) {
+                    return abs($e["x"] - $px) > 7 || abs($e["y"] - $py) > 7;
+                });
+            } else {
+                $newPowerups[] = $p;
+            }
+        }
+        $state["powerups"] = $newPowerups;
+
+        // --- gera mapa visível ---
         $view = [];
-        for ($y = $py - intdiv($viewH, 2); $y <= $py + intdiv($viewH, 2); $y++) {
+        for ($y = $py - $halfH; $y <= $py + $halfH; $y++) {
             if (!isset($mapRows[$y])) continue;
             $row = "";
-            for ($x = $px - intdiv($viewW, 2); $x <= $px + intdiv($viewW, 2); $x++) {
-                $row .= $mapRows[$y][$x] ?? "#";
+            for ($x = $px - $halfW; $x <= $px + $halfW; $x++) {
+                $ch = $mapRows[$y][$x] ?? "#";
+                $row .= $ch;
             }
             $view[] = $row;
         }
+
+        // desenha inimigos e power-ups
+        foreach ($state["enemies"] as $e) {
+            $vy = $e["y"] - ($py - $halfH);
+            $vx = $e["x"] - ($px - $halfW);
+            if ($vy >= 0 && $vy < $viewH && $vx >= 0 && $vx < $viewW) {
+                $chars = str_split($view[$vy]);
+                $chars[$vx] = "R";
+                $view[$vy] = implode("", $chars);
+            }
+        }
+
+        foreach ($state["powerups"] as $p) {
+            $vy = $p["y"] - ($py - $halfH);
+            $vx = $p["x"] - ($px - $halfW);
+            if ($vy >= 0 && $vy < $viewH && $vx >= 0 && $vx < $viewW) {
+                $chars = str_split($view[$vy]);
+                $chars[$vx] = "G";
+                $view[$vy] = implode("", $chars);
+            }
+        }
+
         $visibleMap = implode("\n", $view);
 
+        // salva
         file_put_contents($statePath, json_encode($state, JSON_PRETTY_PRINT));
-
-        $relX = intdiv($viewW, 2);
-        $relY = intdiv($viewH, 2);
 
         echo json_encode([
             "ok" => true,
             "save_id" => $save_id,
             "full_state" => [
-                "player" => ["x" => $relX, "y" => $relY, "hp" => $state["player"]["hp"]],
+                "player" => [
+                    "x" => intdiv($viewW, 2),
+                    "y" => intdiv($viewH, 2),
+                    "hp" => $state["player"]["hp"]
+                ],
                 "map" => $visibleMap,
                 "seed" => $state["seed"],
                 "state_version" => $state["state_version"] + 1,
@@ -177,6 +280,10 @@ switch ($path) {
 
     default:
         http_response_code(404);
-        echo json_encode(["ok" => false, "error" => "route_not_found", "path" => $path]);
+        echo json_encode([
+            "ok" => false,
+            "error" => "route_not_found",
+            "path" => $path
+        ]);
         break;
 }

@@ -1,4 +1,4 @@
-/* App.css — estilo terminal retrô */
+/* App.css — estilo terminal retrô aprimorado */
 
 body {
   margin: 0;
@@ -22,70 +22,102 @@ body {
 
 .app-container {
   display: grid;
-  grid-template-columns: auto 300px;
-  gap: 24px;
-  padding: 16px;
-  color: #0f0;
+  grid-template-columns: auto 320px;
+  gap: 32px;
+  padding: 20px;
+  color: #00ff80;
   background-color: transparent;
+  box-sizing: border-box;
 }
 
 .ascii-map {
-  background: #000;
-  border: 2px solid #0f0;
-  padding: 16px;
-  box-shadow: 0 0 12px #0f0;
+  background: radial-gradient(circle at center, #001900 0%, #000 100%);
+  border: 2px solid #00ff66;
+  padding: 16px 24px;
+  box-shadow: 0 0 24px #00ff66;
   display: flex;
   justify-content: center;
   align-items: center;
+  border-radius: 6px;
 }
 
 .ascii-map pre {
-  color: #fff;
+  color: #eaffea;
   font-size: 22px;
-  line-height: 22px;
+  line-height: 24px;
   letter-spacing: 2px;
   text-align: left;
   user-select: none;
+  text-shadow: 0 0 4px #00ff66;
 }
 
 .sidebar {
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  background: #000;
-  border: 2px solid #0f0;
-  box-shadow: 0 0 8px #0f0;
+  background: rgba(0, 16, 0, 0.9);
+  border: 2px solid #00ff66;
+  box-shadow: 0 0 16px #00ff66;
   padding: 16px;
   min-width: 260px;
+  border-radius: 6px;
 }
 
 .sidebar strong {
-  color: #0f0;
+  color: #00ff66;
 }
 
 .sidebar pre {
-  background: #001100;
-  color: #0f0;
+  background: #001900;
+  color: #00ff66;
   border: 1px solid #033;
   padding: 8px;
   overflow-y: auto;
-  max-height: 200px;
+  max-height: 220px;
+  font-size: 14px;
+  line-height: 16px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 6px #00ff33;
 }
 
 .sidebar .hint {
   opacity: 0.8;
-  margin-top: 12px;
+  margin-top: 14px;
   font-size: 14px;
-  color: #0f0;
+  color: #00ff99;
+  text-shadow: 0 0 4px #00ff33;
 }
 
 @keyframes blink {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.2; }
+  50% { opacity: 0.3; }
 }
 
 .player {
   color: #00ff66;
-  text-shadow: 0 0 8px #00ff66;
+  text-shadow: 0 0 10px #00ff66;
   animation: blink 1s infinite;
+}
+
+.enemy {
+  color: #ff0033;
+  text-shadow: 0 0 8px #ff3333;
+}
+
+.power {
+  color: #ffcc00;
+  text-shadow: 0 0 10px #ffaa00;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: #00ff66;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-track {
+  background-color: #001100;
 }
