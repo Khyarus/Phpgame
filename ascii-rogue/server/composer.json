@@ -1,8 +1,10 @@
 {
+  "name": "ascii-rogue/server",
+  "description": "Servidor PHP do jogo ASCII Rogue",
+  "require": {},
   "autoload": {
     "psr-4": {
-      "Game\\": "src/Game/",
-      "Http\\": "src/Http/",
+      "Engine\\": "src/Engine/",
       "Storage\\": "src/Storage/"
     }
   }

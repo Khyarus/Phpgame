@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GameClient } from "./app/GameClient";
 import { AsciiView } from "./engine/asciiRenderer";
 import "./styles/App.css";
@@ -7,16 +7,38 @@ const gc = new GameClient();
 
 export default function App() {
   const [state, setState] = useState(gc.state);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const flushing = useRef(false);
 
-  // inicia jogo
+  // ======================
+  // INICIA O JOGO
+  // ======================
   useEffect(() => {
     (async () => {
       try {
+        setLoading(true);
+        setError(null);
+
+        // se demorar mais de 3s, mostra aviso
+        const timeout = setTimeout(() => {
+          setError("⏳ Conectando ao servidor...");
+        }, 3000);
+
         const s = await gc.newGame();
-        if (s) setState({ ...s });
+        clearTimeout(timeout);
+
+        if (s) {
+          setState({ ...s });
+          setLoading(false);
+        } else {
+          setError("⚠️ Falha ao iniciar o jogo.");
+        }
       } catch (err) {
         console.error("Erro ao iniciar jogo:", err);
+        setError("❌ Problema de conexão com o servidor.");
+      } finally {
+        setLoading(false);
       }
     })();
   }, []);
@@ -73,8 +95,44 @@ export default function App() {
   }, [state?.game_over, state?.reload_after]);
 
   // ======================
-  // TELA DE GAME OVER
+  // TELAS DE ESTADO (loading / erro / game over)
   // ======================
+  if (loading) {
+    return (
+      <div style={{ color: "#0f0", textAlign: "center", marginTop: "20vh" }}>
+        ⏳ Carregando...
+        {error && (
+          <>
+            <br />
+            <br />
+            <span style={{ color: "#ff5555" }}>{error}</span>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div style={{ color: "#ff5555", textAlign: "center", marginTop: "20vh" }}>
+        {error}
+        <br />
+        <button
+          onClick={() => window.location.reload()}
+          style={{
+            background: "none",
+            color: "#0f0",
+            border: "1px solid #0f0",
+            marginTop: "20px",
+            cursor: "pointer",
+          }}
+        >
+          🔄 Tentar novamente
+        </button>
+      </div>
+    );
+  }
+
   if (state?.game_over) {
     return (
       <div
@@ -99,9 +157,16 @@ export default function App() {
   // ======================
   if (state?.in_combat && state.combat) {
     const handleCombat = async (action: "attack" | "defend" | "flee") => {
-      gc.queue({ type: "COMBAT", action });
-      const s = await gc.flush();
-      if (s) setState({ ...s });
+      try {
+        setLoading(true);
+        gc.queue({ type: "COMBAT", action });
+        const s = await gc.flush();
+        if (s) setState({ ...s });
+      } catch {
+        setError("⚠️ Falha ao processar ação de combate.");
+      } finally {
+        setLoading(false);
+      }
     };
 
     const combat = state.combat;

@@ -1,5 +1,3 @@
-import React from "react";
-
 type Props = {
   tiles: string | string[][];
   player: { x: number; y: number };
@@ -26,8 +24,9 @@ export function AsciiView({ tiles, player }: Props) {
 
   const text =
     typeof tiles === "string" ? tiles : tiles.map(r => r.join("")).join("\n");
-
   const rows = text.split("\n");
+  const centerY = Math.floor(rows.length / 2);
+  const centerX = Math.floor(rows[0].length / 2);
 
   return (
     <pre
@@ -50,24 +49,28 @@ export function AsciiView({ tiles, player }: Props) {
       {rows.map((row, y) => (
         <div key={y}>
           {row.split("").map((ch, x) => {
-            if (y === player.y && x === player.x)
+            // o jogador sempre no centro do mapa visível
+            if (y === centerY && x === centerX)
               return (
                 <span key={x} style={{ color: "#0f0", fontWeight: "bold" }}>
                   @
                 </span>
               );
+
             if (ch === "R")
               return (
                 <span key={x} style={{ color: "#f00", fontWeight: "bold" }}>
-                  @
+                  R
                 </span>
               );
+
             if (ch === "G")
               return (
                 <span key={x} style={{ color: "#ff0", fontWeight: "bold" }}>
-                  @
+                  G
                 </span>
               );
+
             return <span key={x}>{ch}</span>;
           })}
         </div>
