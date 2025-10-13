@@ -1,4 +1,9 @@
 <?php
+// ========== CONFIGURAÇÕES INICIAIS ==========
+ini_set('log_errors', 1);
+ini_set('error_log', __DIR__ . '/../php_error.log');
+error_reporting(E_ALL);
+
 header("Access-Control-Allow-Origin: *");
 header("Access-Control-Allow-Methods: GET, POST, OPTIONS");
 header("Access-Control-Allow-Headers: Content-Type");
@@ -10,8 +15,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 }
 
 $path = parse_url($_SERVER["REQUEST_URI"], PHP_URL_PATH);
-$method = $_SERVER["REQUEST_METHOD"];
 
+// ========== FUNÇÃO DE GERAÇÃO DE MAPA ==========
 function generateMap(int $seed, int $width = 1000, int $height = 1000): string {
     mt_srand($seed);
     $map = [];
@@ -29,31 +34,27 @@ function generateMap(int $seed, int $width = 1000, int $height = 1000): string {
     return implode("\n", $map);
 }
 
+// ========== ROTAS ==========
 switch ($path) {
 
+    // ===== ROTA RAIZ =====
     case '/':
-        echo json_encode([
-            "ok" => true,
-            "message" => "Servidor PHP online",
-            "hint" => "Tente /api/status"
-        ]);
+        echo json_encode(["ok" => true, "message" => "Servidor PHP online"]);
         break;
 
+    // ===== STATUS =====
     case '/api/status':
-        $dbPath = __DIR__ . '/../var/data.sqlite';
-        $dbStatus = file_exists($dbPath) ? 'connected' : 'missing';
-        echo json_encode(["ok" => true, "message" => "API online", "db" => $dbStatus]);
+        echo json_encode(["ok" => true, "message" => "API online"]);
         break;
 
+    // ===== NOVO JOGO =====
     case '/api/new-game':
-        if (!in_array($method, ['GET', 'POST'])) {
-            http_response_code(405);
-            echo json_encode(["ok" => false, "error" => "method_not_allowed"]);
-            break;
-        }
+        $raw = file_get_contents("php://input");
+        $data = json_decode($raw, true);
+        if (!is_array($data)) $data = [];
 
-        $seed = $_POST['seed'] ?? random_int(1000, 999999);
-        $map = generateMap((int)$seed, 1000, 1000);
+        $seed = $data['seed'] ?? random_int(1000, 999999);
+        $map = generateMap((int)$seed);
         $statePath = __DIR__ . '/../var/last_state.json';
 
         $state = [
@@ -61,34 +62,32 @@ switch ($path) {
             "map" => $map,
             "seed" => (int)$seed,
             "state_version" => 1,
-            "log" => ["Novo jogo iniciado! Seed: $seed"]
+            "log" => ["Novo jogo iniciado! Seed: $seed"],
+            "enemies" => [],
+            "powerups" => [],
+            "in_combat" => false
         ];
-
         file_put_contents($statePath, json_encode($state, JSON_PRETTY_PRINT));
 
-        // recorte inicial
-        $viewW = 15;
-        $viewH = 15;
-        $px = $state["player"]["x"];
-        $py = $state["player"]["y"];
+        // visão inicial
+        $viewW = 15; $viewH = 15;
+        $px = 500; $py = 500;
         $mapRows = explode("\n", $map);
         $view = [];
-        for ($y = $py - intdiv($viewH, 2); $y <= $py + intdiv($viewH, 2); $y++) {
-            if (!isset($mapRows[$y])) continue;
+        for ($y = $py - 7; $y <= $py + 7; $y++) {
             $row = "";
-            for ($x = $px - intdiv($viewW, 2); $x <= $px + intdiv($viewW, 2); $x++) {
+            for ($x = $px - 7; $x <= $px + 7; $x++) {
                 $row .= $mapRows[$y][$x] ?? "#";
             }
             $view[] = $row;
         }
-        $visibleMap = implode("\n", $view);
 
         echo json_encode([
             "ok" => true,
             "save_id" => uniqid("save_", true),
             "full_state" => [
-                "player" => ["x" => intdiv($viewW, 2), "y" => intdiv($viewH, 2), "hp" => 10],
-                "map" => $visibleMap,
+                "player" => ["x" => 7, "y" => 7, "hp" => 10],
+                "map" => implode("\n", $view),
                 "seed" => $seed,
                 "state_version" => 1,
                 "log" => ["Novo jogo iniciado! Seed: $seed"]
@@ -96,17 +95,16 @@ switch ($path) {
         ]);
         break;
 
+    // ===== TURNO =====
     case '/api/turn':
-        if ($method !== 'POST') {
-            http_response_code(405);
-            echo json_encode(["ok" => false, "error" => "method_not_allowed"]);
+        $raw = file_get_contents("php://input");
+        $data = json_decode($raw, true);
+        if (!is_array($data)) {
+            echo json_encode(["ok" => false, "error" => "invalid_json"]);
             break;
         }
 
-        $data = json_decode(file_get_contents("php://input"), true);
         $actions = $data["actions"] ?? [];
-        $save_id = $data["save_id"] ?? null;
-
         $statePath = __DIR__ . '/../var/last_state.json';
         if (!file_exists($statePath)) {
             echo json_encode(["ok" => false, "error" => "no_saved_state"]);
@@ -114,176 +112,218 @@ switch ($path) {
         }
 
         $state = json_decode(file_get_contents($statePath), true);
-        $state["enemies"] = $state["enemies"] ?? [];
-        $state["powerups"] = $state["powerups"] ?? [];
         $mapRows = explode("\n", $state["map"]);
+        $px = $state["player"]["x"];
+        $py = $state["player"]["y"];
+        $viewW = 15; $viewH = 15;
+        $halfW = intdiv($viewW, 2); $halfH = intdiv($viewH, 2);
 
-        // --- ação do jogador ---
+        // combate em andamento?
+        if (!empty($state["in_combat"])) goto combat_phase;
+
+        // ======== AÇÕES DO JOGADOR ========
         foreach ($actions as $a) {
             if ($a["type"] === "MOVE") {
-                $dx = $a["dx"] ?? 0;
-                $dy = $a["dy"] ?? 0;
-                $nx = $state["player"]["x"] + $dx;
-                $ny = $state["player"]["y"] + $dy;
-                if ($ny >= 0 && $ny < count($mapRows) && $nx >= 0 && $nx < strlen($mapRows[$ny])) {
-                    if ($mapRows[$ny][$nx] !== "#") {
-                        $state["player"]["x"] = $nx;
-                        $state["player"]["y"] = $ny;
-                        $dir = $dx > 0 ? "leste" : ($dx < 0 ? "oeste" : ($dy > 0 ? "sul" : "norte"));
-                        $state["log"][] = "Você se moveu para $dir.";
-                    } else {
-                        $state["log"][] = "Bateu na parede!";
-                    }
-                }
+                $nx = $px + $a["dx"];
+                $ny = $py + $a["dy"];
+                if (isset($mapRows[$ny][$nx]) && $mapRows[$ny][$nx] !== "#") {
+                    $px = $nx; $py = $ny;
+                    $state["player"]["x"] = $px;
+                    $state["player"]["y"] = $py;
+                    $state["log"][] = "Você se moveu.";
+                } else $state["log"][] = "Bateu na parede!";
             } elseif ($a["type"] === "WAIT") {
                 $state["log"][] = "Você esperou um turno.";
             }
         }
 
-        // --- define janela visível ---
-        $px = $state["player"]["x"];
-        $py = $state["player"]["y"];
-        $viewW = 15;
-        $viewH = 15;
-        $halfW = intdiv($viewW, 2);
-        $halfH = intdiv($viewH, 2);
-        $minX = max(1, $px - $halfW);
-        $maxX = min(strlen($mapRows[0]) - 2, $px + $halfW);
-        $minY = max(1, $py - $halfH);
-        $maxY = min(count($mapRows) - 2, $py + $halfH);
-
-        // --- spawn de inimigos e powerups nas bordas ---
-        // inimigos
+        // ======== SPAWN DE INIMIGOS E POWERUPS ========
         if (mt_rand(1, 100) <= 3) {
-            $sides = [[0,1],[0,-1],[1,0],[-1,0]];
-            for ($i = 0; $i < 30; $i++) {
-                $side = $sides[array_rand($sides)];
-                $x = $px + $side[0] * $halfW;
-                $y = $py + $side[1] * $halfH;
-                $x = max(1, min(strlen($mapRows[0]) - 2, $x + mt_rand(-2, 2)));
-                $y = max(1, min(count($mapRows) - 2, $y + mt_rand(-2, 2)));
-                if ($mapRows[$y][$x] === ".") {
+            for ($i = 0; $i < 20; $i++) {
+                $x = $px + mt_rand(-$halfW, $halfW);
+                $y = $py + mt_rand(-$halfH, $halfH);
+                if (isset($mapRows[$y][$x]) && $mapRows[$y][$x] === ".") {
                     $state["enemies"][] = ["x" => $x, "y" => $y];
-                    $state["log"][] = "👁️ Um inimigo surgiu na borda da sua visão!";
+                    $state["log"][] = "👾 Um inimigo surgiu nas bordas!";
                     break;
                 }
             }
         }
-
-        // powerups
         if (mt_rand(1, 100) <= 2) {
-            $sides = [[0,1],[0,-1],[1,0],[-1,0]];
-            for ($i = 0; $i < 30; $i++) {
-                $side = $sides[array_rand($sides)];
-                $x = $px + $side[0] * $halfW;
-                $y = $py + $side[1] * $halfH;
-                $x = max(1, min(strlen($mapRows[0]) - 2, $x + mt_rand(-2, 2)));
-                $y = max(1, min(count($mapRows) - 2, $y + mt_rand(-2, 2)));
-                if ($mapRows[$y][$x] === ".") {
+            for ($i = 0; $i < 20; $i++) {
+                $x = $px + mt_rand(-$halfW, $halfW);
+                $y = $py + mt_rand(-$halfH, $halfH);
+                if (isset($mapRows[$y][$x]) && $mapRows[$y][$x] === ".") {
                     $state["powerups"][] = ["x" => $x, "y" => $y];
-                    $state["log"][] = "✨ Um brilho dourado aparece nas bordas do seu campo de visão...";
+                    $state["log"][] = "💎 Um brilho dourado aparece...";
                     break;
                 }
             }
         }
 
-        // --- movimento dos inimigos ---
+        // ======== MOVIMENTO INIMIGOS ========
         $newEnemies = [];
-        foreach ($state["enemies"] as $e) {
-            $dx = $state["player"]["x"] <=> $e["x"];
-            $dy = $state["player"]["y"] <=> $e["y"];
+        foreach ($state["enemies"] as $idx => $e) {
+            $dx = $px <=> $e["x"];
+            $dy = $py <=> $e["y"];
             $nx = $e["x"] + $dx;
             $ny = $e["y"] + $dy;
-            if ($mapRows[$ny][$nx] !== "#") {
-                $e["x"] = $nx;
-                $e["y"] = $ny;
+            if (isset($mapRows[$ny][$nx]) && $mapRows[$ny][$nx] !== "#") {
+                $e["x"] = $nx; $e["y"] = $ny;
             }
-            if ($e["x"] === $state["player"]["x"] && $e["y"] === $state["player"]["y"]) {
-                $state["player"]["hp"] -= 1;
-                $state["log"][] = "💀 Um inimigo te atingiu!";
-            } else {
-                $newEnemies[] = $e;
-            }
+            if ($e["x"] === $px && $e["y"] === $py) {
+                $state["in_combat"] = true;
+                $state["combat"] = [
+                    "enemy_hp" => 20,
+                    "player_hp" => $state["player"]["hp"],
+                    "turn" => 1,
+                    "log" => ["👾 Um inimigo te desafia! ⚔️"]
+                ];
+                $state["log"][] = "⚔️ Entrando em combate!";
+            } else $newEnemies[] = $e;
         }
         $state["enemies"] = $newEnemies;
+        if (!empty($state["in_combat"])) goto combat_phase;
 
-        // --- coleta de power-up ---
+        // ======== COLETA POWERUPS ========
         $newPowerups = [];
         foreach ($state["powerups"] as $p) {
-            if ($p["x"] === $state["player"]["x"] && $p["y"] === $state["player"]["y"]) {
-                $state["log"][] = "💥 Você pegou o poder dourado! Todos os inimigos próximos foram destruídos!";
-                $px = $state["player"]["x"];
-                $py = $state["player"]["y"];
-                $state["enemies"] = array_filter($state["enemies"], function($e) use ($px, $py) {
-                    return abs($e["x"] - $px) > 7 || abs($e["y"] - $py) > 7;
-                });
-            } else {
-                $newPowerups[] = $p;
-            }
+            if ($p["x"] === $px && $p["y"] === $py) {
+                $state["log"][] = "💥 Você absorveu o poder dourado!";
+                $state["enemies"] = array_filter($state["enemies"], fn($e) =>
+                    abs($e["x"] - $px) > 7 || abs($e["y"] - $py) > 7
+                );
+            } else $newPowerups[] = $p;
         }
         $state["powerups"] = $newPowerups;
 
-        // --- gera mapa visível ---
+        // ======== COMBATE ========
+        combat_phase:
+        if (!empty($state["in_combat"]) && isset($state["combat"])) {
+            $combat = &$state["combat"];
+            $player_action = null;
+            foreach ($actions as $a)
+                if ($a["type"] === "COMBAT") $player_action = $a["action"];
+
+            $luck = mt_rand(1, 10);
+            $combat["luck"] = $luck;
+
+            // sem ação = apenas render
+            if (!$player_action) {
+                echo json_encode(["ok" => true, "full_state" => [
+                    "player" => ["x" => $halfW, "y" => $halfH, "hp" => $combat["player_hp"]],
+                    "map" => "",
+                    "seed" => $state["seed"],
+                    "state_version" => $state["state_version"],
+                    "log" => $state["log"],
+                    "in_combat" => true,
+                    "combat" => $combat,
+                    "game_over" => $state["game_over"] ?? false
+                ]]);
+                break;
+            }
+
+            $enemy_luck = mt_rand(1, 10);
+            $enemy_action = ["attack", "attack", "defend"][array_rand(["a","a","d"])];
+            $log = [];
+
+            // ======== FUGA ========
+            if ($player_action === "flee") {
+                if (mt_rand(1, 100) <= $luck * 10) {
+                    $state["in_combat"] = false;
+                    unset($state["combat"]);
+                    $log[] = "🏃 Você fugiu!";
+                } else $log[] = "❌ Falhou em fugir!";
+            }
+
+            // ======== ATAQUES ========
+            if (!empty($state["in_combat"])) {
+                $player_damage = 0; $enemy_damage = 0;
+                $crit = $luck * 5;
+                $miss = (11 - $luck) * 3;
+                $enemy_crit = $enemy_luck * 5;
+                $enemy_miss = (11 - $enemy_luck) * 3;
+                $min = 3; $max = 7;
+
+                if ($player_action === "attack" && $enemy_action === "attack") {
+                    if (mt_rand(1,100) <= $miss) $log[]="😬 Seu ataque errou!";
+                    elseif (mt_rand(1,100) <= $crit) {$enemy_damage=mt_rand($min,$max)*2;$log[]="💥 Crítico!";}
+                    else {$enemy_damage=mt_rand($min,$max);$log[]="⚔️ Você acertou!";}
+                    if (mt_rand(1,100) <= $enemy_miss) $log[]="😎 O inimigo errou!";
+                    elseif (mt_rand(1,100) <= $enemy_crit) {$player_damage=mt_rand($min,$max)*2;$log[]="🔥 Inimigo crítico!";}
+                    else {$player_damage=mt_rand($min,$max);$log[]="💢 O inimigo te acertou!";}
+                }
+                elseif ($player_action==="attack"&&$enemy_action==="defend"){
+                    if(mt_rand(1,100)>$miss){$enemy_damage=mt_rand(1,3);$log[]="🛡️ Inimigo defendeu parcialmente!";}
+                    else $log[]="😬 Seu ataque falhou!";
+                }
+                elseif ($player_action==="defend"&&$enemy_action==="attack"){
+                    if(mt_rand(1,100)<=($luck*3)){$enemy_damage=mt_rand(1,3);$log[]="🛡️ Defesa perfeita!";}
+                    else{$player_damage=mt_rand(1,3);$log[]="🛡️ Você defendeu parte!";}
+                }
+
+                $combat["player_hp"] -= $player_damage;
+                $combat["enemy_hp"] -= $enemy_damage;
+
+                if ($combat["enemy_hp"] <= 0) {
+                    $log[] = "🔥 Inimigo derrotado!";
+                    $state["in_combat"] = false;
+                    unset($state["combat"]);
+                } elseif ($combat["player_hp"] <= 0) {
+                    $log[] = "💀 Você foi derrotado!";
+                    $state["game_over"] = true;
+                    $state["reload_after"] = 2;
+                } else $combat["turn"]++;
+                $combat["log"] = array_merge($combat["log"], $log);
+                $state["log"] = array_merge($state["log"], $log);
+            }
+        }
+
+        // ======== MAPA VISÍVEL ========
         $view = [];
         for ($y = $py - $halfH; $y <= $py + $halfH; $y++) {
-            if (!isset($mapRows[$y])) continue;
             $row = "";
             for ($x = $px - $halfW; $x <= $px + $halfW; $x++) {
-                $ch = $mapRows[$y][$x] ?? "#";
-                $row .= $ch;
+                $row .= $mapRows[$y][$x] ?? "#";
             }
             $view[] = $row;
         }
 
-        // desenha inimigos e power-ups
+        // desenha inimigos e powerups
         foreach ($state["enemies"] as $e) {
             $vy = $e["y"] - ($py - $halfH);
             $vx = $e["x"] - ($px - $halfW);
-            if ($vy >= 0 && $vy < $viewH && $vx >= 0 && $vx < $viewW) {
-                $chars = str_split($view[$vy]);
-                $chars[$vx] = "R";
-                $view[$vy] = implode("", $chars);
+            if ($vy>=0 && $vy<$viewH && $vx>=0 && $vx<$viewW) {
+                $chars=str_split($view[$vy]);$chars[$vx]="R";$view[$vy]=implode("",$chars);
             }
         }
-
         foreach ($state["powerups"] as $p) {
-            $vy = $p["y"] - ($py - $halfH);
-            $vx = $p["x"] - ($px - $halfW);
-            if ($vy >= 0 && $vy < $viewH && $vx >= 0 && $vx < $viewW) {
-                $chars = str_split($view[$vy]);
-                $chars[$vx] = "G";
-                $view[$vy] = implode("", $chars);
+            $vy=$p["y"]-($py-$halfH);$vx=$p["x"]-($px-$halfW);
+            if($vy>=0&&$vy<$viewH&&$vx>=0&&$vx<$viewW){
+                $chars=str_split($view[$vy]);$chars[$vx]="G";$view[$vy]=implode("",$chars);
             }
         }
 
         $visibleMap = implode("\n", $view);
-
-        // salva
+        $state["player"]["x"]=$px; $state["player"]["y"]=$py;
+        $state["state_version"]++;
         file_put_contents($statePath, json_encode($state, JSON_PRETTY_PRINT));
 
-        echo json_encode([
-            "ok" => true,
-            "save_id" => $save_id,
-            "full_state" => [
-                "player" => [
-                    "x" => intdiv($viewW, 2),
-                    "y" => intdiv($viewH, 2),
-                    "hp" => $state["player"]["hp"]
-                ],
-                "map" => $visibleMap,
-                "seed" => $state["seed"],
-                "state_version" => $state["state_version"] + 1,
-                "log" => $state["log"]
-            ]
-        ]);
+        echo json_encode(["ok"=>true,"full_state"=>[
+            "player"=>["x"=>$halfW,"y"=>$halfH,"hp"=>$state["player"]["hp"]],
+            "map"=>$visibleMap,
+            "seed"=>$state["seed"],
+            "state_version"=>$state["state_version"],
+            "log"=>$state["log"],
+            "in_combat"=>$state["in_combat"]??false,
+            "combat"=>$state["combat"]??null,
+            "game_over"=>$state["game_over"]??false
+        ]]);
         break;
 
+    // ===== DEFAULT =====
     default:
         http_response_code(404);
-        echo json_encode([
-            "ok" => false,
-            "error" => "route_not_found",
-            "path" => $path
-        ]);
+        echo json_encode(["ok"=>false,"error"=>"route_not_found","path"=>$path]);
         break;
 }
