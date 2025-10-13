@@ -1,222 +1,264 @@
 <?php
 namespace Engine;
+
 use Engine\GameResponse;
 use Engine\StateBuilder;
-class CombatSystem {
+use Storage\FileStorage;
 
-    public static function handleCombat(array &$state, array $actions): array {
+class CombatSystem
+{
+    public static function handleCombat(array &$state, array $actions): array
+    {
         $combat = &$state["combat"];
-        $player_action = null;
+        $playerAction = self::getPlayerAction($actions);
 
-        foreach ($actions as $a)
-            if ($a["type"] === "COMBAT") $player_action = $a["action"];
-
-        $luck = Utils::luck();
-        $combat["luck"] = $luck;
-
-        // se o jogador ainda não escolheu ação, só mostra o estado atual
-        if (!$player_action) {
-            return GameResponse::ok()
-                ->fullState(self::currentCombatState($state, $combat))
-                ->toArray();
+        $combat["luck"] = Utils::luck();
+        if (!$playerAction) {
+            return self::response(self::currentCombatState($state, $combat));
         }
 
         $log = [];
-        $enemy_luck = Utils::luck();
-        $enemy_action = ["attack", "attack", "defend"][array_rand(["a", "a", "d"])];
+        $enemyLuck = Utils::luck();
+        $enemyAction = self::enemyAction();
 
         // ======== FUGA ========
-        if ($player_action === "flee") {
-            if (Utils::canFlee($luck)) {
-                $log[] = "🏃 Você fugiu com sucesso!";
-                $state["in_combat"] = false;
-                unset($state["combat"]);
-
-                // marca posição para evitar reentrar imediatamente
-                $px = $state["player"]["x"];
-                $py = $state["player"]["y"];
-                $state["last_combat_pos"] = ["x" => $px, "y" => $py];
-
-                // restaura o mapa anterior, se existir
-                if (isset($combat["full_map"])) {
-                    $state["map"] = $combat["full_map"];
-                }
-
-                // salva estado atualizado
-                if (isset($state["__storage"]) && $state["__storage"] instanceof \Storage\FileStorage) {
-                    $state["__storage"]->save($state);
-                }
-
-                // gera mapa visível e retorna ao jogo
-                $visibleMap = method_exists(\Engine\MapGenerator::class, "renderVisibleMap")
-                    ? \Engine\MapGenerator::renderVisibleMap($state)
-                    : $state["map"];
-
-                return GameResponse::ok()
-                    ->fullState([
-                        "player" => $state["player"],
-                        "map" => $visibleMap,
-                        "seed" => $state["seed"],
-                        "state_version" => $state["state_version"],
-                        "log" => array_merge($state["log"], $log),
-                        "in_combat" => false,
-                        "game_over" => $state["game_over"] ?? false,
-                    ])
-                    ->toArray();
-            } else {
-                $log[] = "❌ Falhou em fugir!";
-            }
+        if ($playerAction === "flee") {
+            return self::processFleeAttempt($state, $combat, $log, $combat["luck"]);
         }
 
         // ======== ATAQUE / DEFESA ========
         if (!empty($state["in_combat"])) {
-            $result = self::resolveCombat($player_action, $enemy_action, $luck, $enemy_luck);
-            $combat["player_hp"] = Utils::applyDamage($combat["player_hp"], $result["player_damage"]);
-            $combat["enemy_hp"] = Utils::applyDamage($combat["enemy_hp"], $result["enemy_damage"]);
-
-            $log = array_merge($log, $result["log"]);
-
-            // ======== RESULTADO ========
-            if ($combat["enemy_hp"] <= 0) {
-                $log[] = "🔥 Inimigo derrotado!";
-                $state["in_combat"] = false;
-                unset($state["combat"]);
-
-                // recompensa
-                $state["player"]["hp"] = min(10, $state["player"]["hp"] + 1);
-                $state["log"][] = "💰 Você recuperou 1 HP após a luta!";
-
-                // ✅ salva posição da luta (para não reentrar)
-                $px = $state["player"]["x"];
-                $py = $state["player"]["y"];
-                $state["last_combat_pos"] = ["x" => $px, "y" => $py];
-
-                // ✅ restaura o mapa e remove inimigos mortos
-                if (isset($combat["full_map"])) {
-                    $state["map"] = $combat["full_map"];
-                    foreach ($state["enemies"] as $ei => $enemy) {
-                        if ($enemy["x"] === $px && $enemy["y"] === $py) {
-                            unset($state["enemies"][$ei]);
-                        }
-                    }
-                }
-
-                // ✅ salva o estado atualizado (sem inimigo + pos marcada)
-                if (isset($state["__storage"]) && $state["__storage"] instanceof \Storage\FileStorage) {
-                    $state["__storage"]->save($state);
-                }
-
-                // ✅ gera mapa visível sem sobrescrever o completo
-                $visibleMap = method_exists(\Engine\MapGenerator::class, "renderVisibleMap")
-                    ? \Engine\MapGenerator::renderVisibleMap($state)
-                    : $state["map"];
-
-                // ✅ Retorna ao jogo normal
-                return GameResponse::ok()
-                    ->fullState([
-                        "player" => $state["player"],
-                        "map" => $visibleMap,
-                        "seed" => $state["seed"],
-                        "state_version" => $state["state_version"],
-                        "log" => $state["log"],
-                        "in_combat" => false,
-                        "game_over" => $state["game_over"] ?? false,
-                    ])
-                    ->toArray();
-            }
-            elseif ($combat["player_hp"] <= 0) {
-                $log[] = "💀 Você foi derrotado!";
-                $state["game_over"] = true;
-            } 
-            else {
-                $combat["turn"]++;
-            }
-
-            // 🔄 Atualiza logs
-            $combat["log"] = array_merge($combat["log"], $log);
-            $state["log"] = array_merge($state["log"], $log);
+            $result = self::resolveCombat($playerAction, $enemyAction, $combat["luck"], $enemyLuck);
+            self::applyCombatTurn($state, $combat, $result, $log);
         }
 
-        // ======== FIM DO COMBATE ========
-        if (empty($state["in_combat"])) {
-            return GameResponse::ok()
-                ->fullState([
-                    "player" => $state["player"],
-                    "map" => $state["map"],
-                    "seed" => $state["seed"],
-                    "state_version" => $state["state_version"],
-                    "log" => $state["log"],
-                    "in_combat" => false,
-                    "game_over" => $state["game_over"] ?? false,
-                ])
-                ->toArray();
-        }
-
-        // combate continua
-        return GameResponse::ok()
-            ->fullState(self::currentCombatState($state, $combat))
-            ->toArray();
+        // ======== FIM OU CONTINUAÇÃO ========
+        return empty($state["in_combat"])
+            ? self::exitCombatState($state)
+            : self::response(self::currentCombatState($state, $combat));
     }
 
-    private static function resolveCombat(string $pa, string $ea, int $luck, int $eluck): array {
+    /* =====================================================
+       🔹 SUBFUNÇÕES PEQUENAS / HELPER FUNCTIONS
+       ===================================================== */
+
+    private static function getPlayerAction(array $actions): ?string
+    {
+        foreach ($actions as $a) {
+            if ($a["type"] === "COMBAT") return $a["action"];
+        }
+        return null;
+    }
+
+    private static function enemyAction(): string
+    {
+        return ["attack", "attack", "defend"][array_rand(["a", "a", "d"])];
+    }
+
+    private static function response(array $state): array
+    {
+        return GameResponse::ok()->fullState($state)->toArray();
+    }
+
+    private static function processFleeAttempt(array &$state, array &$combat, array &$log, int $luck): array
+    {
+        if (!Utils::canFlee($luck)) {
+            $log[] = "❌ Falhou em fugir!";
+            $combat["log"] = array_merge($combat["log"], $log);
+            return self::response(self::currentCombatState($state, $combat));
+        }
+
+        $log[] = "🏃 Você fugiu com sucesso!";
+        self::endCombat($state, $combat);
+        self::updateLogs($state, $log);
+
+        return self::exitCombatState($state);
+    }
+
+    private static function applyCombatTurn(array &$state, array &$combat, array $result, array &$log): void
+    {
+        $combat["player_hp"] = Utils::applyDamage($combat["player_hp"], $result["player_damage"]);
+        $combat["enemy_hp"]  = Utils::applyDamage($combat["enemy_hp"], $result["enemy_damage"]);
+        $log = array_merge($log, $result["log"]);
+
+        if ($combat["enemy_hp"] <= 0) {
+            self::handleEnemyDefeat($state, $combat, $log);
+        } elseif ($combat["player_hp"] <= 0) {
+            $log[] = "💀 Você foi derrotado!";
+            $state["game_over"] = true;
+        } else {
+            $combat["turn"]++;
+        }
+
+        self::updateLogs($state, $log, $combat);
+    }
+
+    private static function handleEnemyDefeat(array &$state, array &$combat, array &$log): void
+    {
+        $log[] = "🔥 Inimigo derrotado!";
+        $state["in_combat"] = false;
+        unset($state["combat"]);
+
+        // recompensa e logs
+        $state["player"]["hp"] = min(10, $state["player"]["hp"] + 1);
+        $state["log"][] = "💰 Você recuperou 1 HP após a luta!";
+
+        self::markCombatPosition($state);
+        self::restoreMap($state, $combat);
+        self::removeDefeatedEnemy($state);
+        self::saveState($state);
+    }
+
+    private static function endCombat(array &$state, array &$combat): void
+    {
+        $state["in_combat"] = false;
+        unset($state["combat"]);
+
+        self::markCombatPosition($state);
+        self::restoreMap($state, $combat);
+        self::saveState($state);
+    }
+
+    private static function exitCombatState(array &$state): array
+    {
+        $visibleMap = method_exists(\Engine\MapGenerator::class, "renderVisibleMap")
+            ? \Engine\MapGenerator::renderVisibleMap($state)
+            : $state["map"];
+
+        return self::response([
+            "player"        => $state["player"],
+            "map"           => $visibleMap,
+            "seed"          => $state["seed"],
+            "state_version" => $state["state_version"],
+            "log"           => $state["log"],
+            "in_combat"     => false,
+            "game_over"     => $state["game_over"] ?? false,
+        ]);
+    }
+
+    /* =====================================================
+       🔹 OPERAÇÕES REPETITIVAS
+       ===================================================== */
+
+    private static function updateLogs(array &$state, array $log, ?array &$combat = null): void
+    {
+        if ($combat) {
+            $combat["log"] = array_merge($combat["log"], $log);
+        }
+        $state["log"] = array_merge($state["log"], $log);
+    }
+
+    private static function markCombatPosition(array &$state): void
+    {
+        $state["last_combat_pos"] = [
+            "x" => $state["player"]["x"],
+            "y" => $state["player"]["y"]
+        ];
+    }
+
+    private static function restoreMap(array &$state, array $combat): void
+    {
+        if (isset($combat["full_map"])) {
+            $state["map"] = $combat["full_map"];
+        }
+    }
+
+    private static function removeDefeatedEnemy(array &$state): void
+    {
+        $px = $state["player"]["x"];
+        $py = $state["player"]["y"];
+        foreach ($state["enemies"] as $i => $enemy) {
+            if ($enemy["x"] === $px && $enemy["y"] === $py) {
+                unset($state["enemies"][$i]);
+            }
+        }
+    }
+
+    private static function saveState(array &$state): void
+    {
+        if (isset($state["__storage"]) && $state["__storage"] instanceof FileStorage) {
+            $state["__storage"]->save($state);
+        }
+    }
+
+    /* =====================================================
+       🔹 LÓGICA DE COMBATE
+       ===================================================== */
+
+    private static function resolveCombat(string $pa, string $ea, int $luck, int $eluck): array
+    {
         $log = [];
         $player_damage = 0;
         $enemy_damage = 0;
 
-        $playerMin = 1;
-        $playerMax = 4;
-        $enemyMin = 1;
-        $enemyMax = 3;
+        $playerMin = 1; $playerMax = 4;
+        $enemyMin  = 1; $enemyMax  = 3;
 
-        // === Jogador e inimigo atacam ===
+        // ambos atacam
         if ($pa === "attack" && $ea === "attack") {
             [$enemy_damage, $plog] = Utils::performAttack("Você", $luck, $playerMin, $playerMax);
             [$player_damage, $elog] = Utils::performAttack("Inimigo", $eluck, $enemyMin, $enemyMax);
-            $log = array_merge($log, $plog, $elog);
+            $log = array_merge($plog, $elog);
         }
-
-        // === Jogador ataca e inimigo defende ===
+        // jogador ataca / inimigo defende
         elseif ($pa === "attack" && $ea === "defend") {
-            if ($luck >= 7) {
-                // sorte alta: ataque penetra defesa
-                $enemy_damage = Utils::rollDamage(2, 4);
-                $log[] = "💪 Seu ataque foi forte demais! Penetrou a defesa inimiga!";
-            } elseif ($luck <= 3) {
-                $log[] = "🛡️ O inimigo leu seu ataque e bloqueou tudo!";
-            } else {
-                $enemy_damage = Utils::rollDamage(1, 2);
-                $log[] = "⚔️ Você acertou um golpe leve na defesa.";
-            }
+            [$enemy_damage, $tmpLog] = self::attackVsDefend($luck);
+            $log = array_merge($log, $tmpLog);
         }
-
-        // === Jogador defende e inimigo ataca ===
+        // jogador defende / inimigo ataca
         elseif ($pa === "defend" && $ea === "attack") {
-            if ($luck <= 4) {
-                // sorte baixa → defesa mais eficaz
-                if (Utils::roll(70)) {
-                    $log[] = "🛡️ Você defendeu perfeitamente e contra-atacou!";
-                    $enemy_damage = Utils::rollDamage(1, 3);
-                }
-            } else {
-                // sorte alta → defesa inútil
-                $log[] = "💢 Você tentou defender, mas o golpe foi rápido demais!";
-                $player_damage = Utils::rollDamage(1, 3);
-            }
+            [$player_damage, $enemy_damage, $tmpLog] = self::defendVsAttack($luck);
+            $log = array_merge($log, $tmpLog);
         }
-
-        // === Ambos defendem ===
-        elseif ($pa === "defend" && $ea === "defend") {
+        // ambos defendem
+        else {
             $log[] = "🤨 Ambos se estudam e ninguém ataca.";
         }
 
         return [
             "player_damage" => $player_damage,
-            "enemy_damage" => $enemy_damage,
-            "log" => $log
+            "enemy_damage"  => $enemy_damage,
+            "log"           => $log
         ];
     }
 
-    private static function currentCombatState(array $state, array $combat): array {
+    private static function attackVsDefend(int $luck): array
+    {
+        $log = [];
+        $enemy_damage = 0;
+
+        if ($luck >= 7) {
+            $enemy_damage = Utils::rollDamage(2, 4);
+            $log[] = "💪 Seu ataque foi forte demais! Penetrou a defesa inimiga!";
+        } elseif ($luck <= 3) {
+            $log[] = "🛡️ O inimigo leu seu ataque e bloqueou tudo!";
+        } else {
+            $enemy_damage = Utils::rollDamage(1, 2);
+            $log[] = "⚔️ Você acertou um golpe leve na defesa.";
+        }
+
+        return [$enemy_damage, $log];
+    }
+
+    private static function defendVsAttack(int $luck): array
+    {
+        $log = [];
+        $player_damage = 0;
+        $enemy_damage = 0;
+
+        if ($luck <= 4 && Utils::roll(70)) {
+            $log[] = "🛡️ Você defendeu perfeitamente e contra-atacou!";
+            $enemy_damage = Utils::rollDamage(1, 3);
+        } else {
+            $log[] = "💢 Você tentou defender, mas o golpe foi rápido demais!";
+            $player_damage = Utils::rollDamage(1, 3);
+        }
+
+        return [$player_damage, $enemy_damage, $log];
+    }
+
+    private static function currentCombatState(array $state, array $combat): array
+    {
         return StateBuilder::from($state)
             ->player(7, 7, $combat["player_hp"])
             ->map("")
@@ -230,39 +272,39 @@ class CombatSystem {
             ->build();
     }
 
+    /* =====================================================
+       🔹 ENGAGEMENT / MOVIMENTAÇÃO DE INIMIGOS
+       ===================================================== */
+
     public static function checkEngagement(array $state): array
     {
         $px = $state['player']['x'];
         $py = $state['player']['y'];
 
-        // 🚫 Evita reentrar em combate imediatamente após sair de um
+        // evita reentrar imediatamente
         if (isset($state["last_combat_pos"])) {
-            $lx = $state["last_combat_pos"]["x"];
-            $ly = $state["last_combat_pos"]["y"];
-            if ($lx === $px && $ly === $py) {
-                return $state; // ainda na mesma célula da luta anterior → ignora
-            }
+            $lp = $state["last_combat_pos"];
+            if ($lp["x"] === $px && $lp["y"] === $py) return $state;
         }
 
-        // ✅ Verifica colisão com inimigos
+        // colisão com inimigo
         foreach ($state['enemies'] as $i => $enemy) {
             if ($enemy['x'] === $px && $enemy['y'] === $py) {
                 $state['in_combat'] = true;
                 $state['combat'] = [
-                    'enemy_hp' => 8,
+                    'enemy_hp'  => 8,
                     'player_hp' => $state['player']['hp'],
-                    'turn' => 1,
-                    'log' => ['⚔️ Um inimigo se aproxima! Prepare-se!'],
-                    'full_map' => $state['map'],
+                    'turn'      => 1,
+                    'log'       => ['⚔️ Um inimigo se aproxima! Prepare-se!'],
+                    'full_map'  => $state['map'],
                 ];
                 $state['log'][] = "👾 Você entrou em combate!";
-                // remove o inimigo da lista pra não repetir
                 unset($state['enemies'][$i]);
                 return $state;
             }
         }
 
-        // ✅ Verifica colisão com power-ups
+        // colisão com power-up
         foreach ($state['powerups'] as $i => $p) {
             if ($p['x'] === $px && $p['y'] === $py) {
                 $state['player']['hp'] = min(10, $state['player']['hp'] + 3);
@@ -275,13 +317,12 @@ class CombatSystem {
         return $state;
     }
 
-    public static function moveEnemies(array $state): array{
+    public static function moveEnemies(array $state): array
+    {
         foreach ($state['enemies'] as &$enemy) {
             if (mt_rand(1, 100) <= 50) {
-                $dx = mt_rand(-1, 1);
-                $dy = mt_rand(-1, 1);
-                $enemy['x'] += $dx;
-                $enemy['y'] += $dy;
+                $enemy['x'] += mt_rand(-1, 1);
+                $enemy['y'] += mt_rand(-1, 1);
             }
         }
         return $state;
