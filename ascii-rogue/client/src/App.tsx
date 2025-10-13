@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GameClient } from "./app/GameClient";
 import { AsciiView } from "./engine/asciiRenderer";
 import "./styles/App.css";

@@ -169,6 +169,7 @@ php -S localhost:8000
 - [x] Adicionar *inimigos* (letras coloridas)
 - [x] Objetivos besta só pra ter oque fazer
 - [x] Implementar sistema de *turno e HP* funcional
+- [ ] Organização do código em funções separadas
 - [ ] Geração de biomas por *seed* / mudança do algoritmo de geração
 - [ ] Persistência via **SQLite**
 - [ ] Efeitos de som e interface CRT
