@@ -16,7 +16,7 @@ final class Game
     }
 
     /** Cria um novo jogo e retorna o estado inicial */
-    public function newGame(int $seed): array{
+    public function newGame(int $seed): array {
         $map = MapGenerator::generate($seed);
         $state = $this->createInitialState($map, $seed);
         $this->storage->save($state);
@@ -32,7 +32,11 @@ final class Game
         return GameResponse::ok()
             ->saveId(uniqid("save_", true))
             ->fullState([
-                'player' => ['x' => 7, 'y' => 7, 'hp' => self::START_HP],
+                'player' => [
+                    'x' => self::START_POS,
+                    'y' => self::START_POS,
+                    'hp' => self::START_HP
+                ],
                 'map' => $visibleMap,
                 'seed' => $seed,
                 'state_version' => 1,
@@ -48,7 +52,7 @@ final class Game
         if (!$state) {
             return ["ok" => false, "error" => "no_saved_state"];
         }
-
+        $state["__storage"] = $this->storage;
         $actions = $data["actions"] ?? [];
 
         if ($state["in_combat"] ?? false) {
@@ -68,8 +72,8 @@ final class Game
             "ok" => true,
             "full_state" => [
                 "player" => [
-                    "x" => 7,
-                    "y" => 7,
+                    "x" => $state["player"]["x"],
+                    "y" => $state["player"]["y"],
                     "hp" => $state["player"]["hp"],
                 ],
                 "map" => $visibleMap,
