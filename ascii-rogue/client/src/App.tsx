@@ -9,6 +9,7 @@ export default function App() {
   const [state, setState] = useState(gc.state);
   const flushing = useRef(false);
 
+  // inicia jogo
   useEffect(() => {
     (async () => {
       try {
@@ -20,9 +21,16 @@ export default function App() {
     })();
   }, []);
 
+  // input principal
   useEffect(() => {
     const onKey = async (e: KeyboardEvent) => {
       if (!state || !gc.state || !gc.saveId) return;
+
+      // Bloqueia movimento normal durante combate
+      if (state.in_combat && !["attack", "defend", "flee"].includes(e.key.toLowerCase())) {
+        return;
+      }
+
       let acted = false;
       const key = e.key.toLowerCase();
 
@@ -45,17 +53,114 @@ export default function App() {
         }
       }
     };
+
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [state]);
 
+  // ======================
+  // AUTO RELOAD AO MORRER 💀
+  // ======================
+  useEffect(() => {
+    if (state?.game_over) {
+      const delay = (state.reload_after ?? 2) * 1000;
+      console.log(`💀 Game over! Recarregando em ${delay / 1000}s...`);
+      const timer = setTimeout(() => {
+        window.location.reload();
+      }, delay);
+      return () => clearTimeout(timer);
+    }
+  }, [state?.game_over, state?.reload_after]);
+
+  // ======================
+  // TELA DE GAME OVER
+  // ======================
+  if (state?.game_over) {
+    return (
+      <div
+        style={{
+          color: "red",
+          textAlign: "center",
+          fontFamily: "Courier New",
+          fontSize: 24,
+          marginTop: "20vh",
+        }}
+      >
+        💀 Você foi derrotado!
+        <br />
+        <br />
+        Reiniciando em alguns segundos...
+      </div>
+    );
+  }
+
+  // ======================
+  // RENDER COMBATE ⚔️
+  // ======================
+  if (state?.in_combat && state.combat) {
+    const handleCombat = async (action: "attack" | "defend" | "flee") => {
+      gc.queue({ type: "COMBAT", action });
+      const s = await gc.flush();
+      if (s) setState({ ...s });
+    };
+
+    const combat = state.combat;
+    return (
+      <div className="combat-screen">
+        <pre
+          style={{
+            color: "#0f0",
+            textAlign: "center",
+            fontFamily: "Courier New",
+            fontSize: 20,
+          }}
+        >
+          ⚔️ Combate iniciado! Turno {combat.turn}
+          {"\n\n"}
+          Você: ❤️ {combat.player_hp} HP{"\n\n"}
+          Inimigo: 💢 {combat.enemy_hp} HP{"\n\n"}
+          {"Sorte do turno 🍀: "}
+          <span
+            style={{
+              color:
+                (combat.luck ?? 0) >= 8
+                  ? "#00ff88"
+                  : (combat.luck ?? 0) >= 5
+                  ? "#ffff66"
+                  : "#ff5555",
+            }}
+          >
+            {combat.luck ?? "?"}
+          </span>
+          /10{"\n\n"}
+          {combat.log.slice(-4).join("\n")}
+        </pre>
+
+        <div className="combat-actions">
+          <button onClick={() => handleCombat("attack")}>⚔️ Atacar</button>
+          <button onClick={() => handleCombat("defend")}>🛡️ Defender</button>
+          <button onClick={() => handleCombat("flee")}>🏃 Fugir</button>
+        </div>
+      </div>
+    );
+  }
+
+  // ======================
+  // RENDER GAME NORMAL 🧭
+  // ======================
   if (!state || !state.player || !state.map) {
-    return <div style={{ color: "#0f0", textAlign: "center" }}>Carregando… relaxa, vai funcionar.</div>;
+    return (
+      <div style={{ color: "#0f0", textAlign: "center" }}>
+        Carregando… relaxa, vai funcionar.
+      </div>
+    );
   }
 
   const hp = state.player.hp ?? 0;
   const turn = state.state_version ?? 0;
-  const log = Array.isArray(state.log) ? state.log.slice(-10).join("\n") : "";
+  const log = Array.isArray(state.log)
+    ? state.log.slice(-10).join("\n")
+    : "";
 
   return (
     <div className="app-container">
@@ -63,13 +168,19 @@ export default function App() {
         <AsciiView tiles={state.map} player={state.player} />
       </div>
       <div className="sidebar">
-        <div><strong>HP:</strong> {hp}</div>
-        <div><strong>Turn:</strong> {turn}</div>
+        <div>
+          <strong>HP:</strong> {hp}
+        </div>
+        <div>
+          <strong>Turn:</strong> {turn}
+        </div>
         <div style={{ marginTop: 12 }}>
           <strong>Log</strong>
           <pre>{log || "Sem eventos ainda."}</pre>
         </div>
-        <div className="hint">Setas/WASD para mover, ponto ou espaço para esperar.</div>
+        <div className="hint">
+          Setas/WASD para mover, ponto ou espaço para esperar.
+        </div>
       </div>
     </div>
   );

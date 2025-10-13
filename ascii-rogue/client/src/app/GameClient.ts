@@ -33,7 +33,6 @@ export class GameClient {
   }
 
   async flush(): Promise<GameState> {
-    // segurança: evita crash se o jogo ainda não iniciou
     if (!this.state || !this.saveId) {
       console.warn("flush() chamado sem state válido, ignorando.");
       return this.state ?? ({} as GameState);
@@ -50,29 +49,19 @@ export class GameClient {
       });
 
       if (!res) {
-        console.warn("Resposta vazia do servidor no flush().");
+        console.warn("⚠️ Nenhuma resposta JSON do servidor.");
         return this.state;
       }
 
-      // caso o servidor informe descompasso de versão
-      if (!res.ok && res.error === "version_mismatch") {
-        console.warn("Versão de estado divergente, recarregando full_state.");
-        this.state = res.full_state ?? this.state;
-        this.pending = [];
-        return this.state;
-      }
-
-      // erro genérico no back-end
       if (!res.ok) {
         console.error("Erro no flush:", res.error || "turn_failed");
         return this.state;
       }
 
-      // sucesso
       if (res.full_state) {
         this.state = res.full_state;
       } else {
-        console.warn("flush() bem-sucedido mas sem full_state; mantendo estado local.");
+        console.warn("⚠️ flush() sem full_state; mantendo estado local.");
       }
 
       this.pending = [];
