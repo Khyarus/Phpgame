@@ -4,15 +4,28 @@ namespace Engine;
 use Engine\GameResponse;
 use Engine\StateBuilder;
 use Storage\FileStorage;
+use Storage\DbStorage;
 
 class CombatSystem
 {
     public static function handleCombat(array &$state, array $actions): array
     {
-        $combat = &$state["combat"];
-        $playerAction = self::getPlayerAction($actions);
+        // 🔧 Garante integridade mínima do estado
+        $state["enemies"]  = $state["enemies"]  ?? [];
+        $state["powerups"] = $state["powerups"] ?? [];
+        $state["log"]      = $state["log"]      ?? [];
 
+        $combat = &$state["combat"];
+        $combat = $combat ?? [
+            "enemy_hp" => 8,
+            "player_hp" => $state["player"]["hp"] ?? 10,
+            "turn" => 1,
+            "log" => ["⚔️ Um inimigo aparece!"],
+        ];
+
+        $playerAction = self::getPlayerAction($actions);
         $combat["luck"] = Utils::luck();
+
         if (!$playerAction) {
             return self::response(self::currentCombatState($state, $combat));
         }
@@ -45,7 +58,7 @@ class CombatSystem
     private static function getPlayerAction(array $actions): ?string
     {
         foreach ($actions as $a) {
-            if ($a["type"] === "COMBAT") return $a["action"];
+            if (($a["type"] ?? "") === "COMBAT") return $a["action"];
         }
         return null;
     }
@@ -100,7 +113,7 @@ class CombatSystem
         unset($state["combat"]);
 
         // recompensa e logs
-        $state["player"]["hp"] = min(10, $state["player"]["hp"] + 1);
+        $state["player"]["hp"] = min(10, ($state["player"]["hp"] ?? 10) + 1);
         $state["log"][] = "💰 Você recuperou 1 HP após a luta!";
 
         self::markCombatPosition($state);
@@ -123,14 +136,14 @@ class CombatSystem
     {
         $visibleMap = method_exists(\Engine\MapGenerator::class, "renderVisibleMap")
             ? \Engine\MapGenerator::renderVisibleMap($state)
-            : $state["map"];
+            : ($state["map"] ?? "???");
 
         return self::response([
             "player"        => $state["player"],
             "map"           => $visibleMap,
-            "seed"          => $state["seed"],
-            "state_version" => $state["state_version"],
-            "log"           => $state["log"],
+            "seed"          => $state["seed"] ?? 0,
+            "state_version" => $state["state_version"] ?? 1,
+            "log"           => $state["log"] ?? [],
             "in_combat"     => false,
             "game_over"     => $state["game_over"] ?? false,
         ]);
@@ -142,17 +155,17 @@ class CombatSystem
 
     private static function updateLogs(array &$state, array $log, ?array &$combat = null): void
     {
+        $state["log"] = array_merge($state["log"] ?? [], $log);
         if ($combat) {
-            $combat["log"] = array_merge($combat["log"], $log);
+            $combat["log"] = array_merge($combat["log"] ?? [], $log);
         }
-        $state["log"] = array_merge($state["log"], $log);
     }
 
     private static function markCombatPosition(array &$state): void
     {
         $state["last_combat_pos"] = [
-            "x" => $state["player"]["x"],
-            "y" => $state["player"]["y"]
+            "x" => $state["player"]["x"] ?? 0,
+            "y" => $state["player"]["y"] ?? 0
         ];
     }
 
@@ -165,10 +178,12 @@ class CombatSystem
 
     private static function removeDefeatedEnemy(array &$state): void
     {
-        $px = $state["player"]["x"];
-        $py = $state["player"]["y"];
+        $state["enemies"] = $state["enemies"] ?? [];
+        $px = $state["player"]["x"] ?? 0;
+        $py = $state["player"]["y"] ?? 0;
+
         foreach ($state["enemies"] as $i => $enemy) {
-            if ($enemy["x"] === $px && $enemy["y"] === $py) {
+            if (($enemy["x"] ?? -1) === $px && ($enemy["y"] ?? -1) === $py) {
                 unset($state["enemies"][$i]);
             }
         }
@@ -176,8 +191,11 @@ class CombatSystem
 
     private static function saveState(array &$state): void
     {
-        if (isset($state["__storage"]) && $state["__storage"] instanceof FileStorage) {
-            $state["__storage"]->save($state);
+        if (isset($state["__storage"])) {
+            $storage = $state["__storage"];
+            if ($storage instanceof FileStorage || $storage instanceof DbStorage) {
+                $storage->save($state);
+            }
         }
     }
 
@@ -194,23 +212,19 @@ class CombatSystem
         $playerMin = 1; $playerMax = 4;
         $enemyMin  = 1; $enemyMax  = 3;
 
-        // ambos atacam
         if ($pa === "attack" && $ea === "attack") {
             [$enemy_damage, $plog] = Utils::performAttack("Você", $luck, $playerMin, $playerMax);
             [$player_damage, $elog] = Utils::performAttack("Inimigo", $eluck, $enemyMin, $enemyMax);
             $log = array_merge($plog, $elog);
         }
-        // jogador ataca / inimigo defende
         elseif ($pa === "attack" && $ea === "defend") {
             [$enemy_damage, $tmpLog] = self::attackVsDefend($luck);
             $log = array_merge($log, $tmpLog);
         }
-        // jogador defende / inimigo ataca
         elseif ($pa === "defend" && $ea === "attack") {
             [$player_damage, $enemy_damage, $tmpLog] = self::defendVsAttack($luck);
             $log = array_merge($log, $tmpLog);
         }
-        // ambos defendem
         else {
             $log[] = "🤨 Ambos se estudam e ninguém ataca.";
         }
@@ -260,10 +274,10 @@ class CombatSystem
     private static function currentCombatState(array $state, array $combat): array
     {
         return StateBuilder::from($state)
-            ->player(7, 7, $combat["player_hp"])
+            ->player(7, 7, $combat["player_hp"] ?? 10)
             ->map("")
-            ->version($state["state_version"])
-            ->log($state["log"])
+            ->version($state["state_version"] ?? 1)
+            ->log($state["log"] ?? [])
             ->meta([
                 "in_combat" => true,
                 "combat" => $combat,
@@ -278,25 +292,26 @@ class CombatSystem
 
     public static function checkEngagement(array $state): array
     {
-        $px = $state['player']['x'];
-        $py = $state['player']['y'];
+        $state['enemies']  = $state['enemies']  ?? [];
+        $state['powerups'] = $state['powerups'] ?? [];
 
-        // evita reentrar imediatamente
+        $px = $state['player']['x'] ?? 0;
+        $py = $state['player']['y'] ?? 0;
+
         if (isset($state["last_combat_pos"])) {
             $lp = $state["last_combat_pos"];
-            if ($lp["x"] === $px && $lp["y"] === $py) return $state;
+            if (($lp["x"] ?? -1) === $px && ($lp["y"] ?? -1) === $py) return $state;
         }
 
-        // colisão com inimigo
         foreach ($state['enemies'] as $i => $enemy) {
-            if ($enemy['x'] === $px && $enemy['y'] === $py) {
+            if (($enemy['x'] ?? -1) === $px && ($enemy['y'] ?? -1) === $py) {
                 $state['in_combat'] = true;
                 $state['combat'] = [
                     'enemy_hp'  => 8,
-                    'player_hp' => $state['player']['hp'],
+                    'player_hp' => $state['player']['hp'] ?? 10,
                     'turn'      => 1,
                     'log'       => ['⚔️ Um inimigo se aproxima! Prepare-se!'],
-                    'full_map'  => $state['map'],
+                    'full_map'  => $state['map'] ?? "",
                 ];
                 $state['log'][] = "👾 Você entrou em combate!";
                 unset($state['enemies'][$i]);
@@ -304,10 +319,9 @@ class CombatSystem
             }
         }
 
-        // colisão com power-up
         foreach ($state['powerups'] as $i => $p) {
-            if ($p['x'] === $px && $p['y'] === $py) {
-                $state['player']['hp'] = min(10, $state['player']['hp'] + 3);
+            if (($p['x'] ?? -1) === $px && ($p['y'] ?? -1) === $py) {
+                $state['player']['hp'] = min(10, ($state['player']['hp'] ?? 10) + 3);
                 $state['log'][] = "💎 Você coletou um power-up! +3 HP";
                 unset($state['powerups'][$i]);
                 break;
@@ -319,6 +333,7 @@ class CombatSystem
 
     public static function moveEnemies(array $state): array
     {
+        $state['enemies'] = $state['enemies'] ?? [];
         foreach ($state['enemies'] as &$enemy) {
             if (mt_rand(1, 100) <= 50) {
                 $enemy['x'] += mt_rand(-1, 1);

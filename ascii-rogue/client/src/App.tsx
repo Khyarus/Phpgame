@@ -7,48 +7,91 @@ const gc = new GameClient();
 
 export default function App() {
   const [state, setState] = useState(gc.state);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [menuMode, setMenuMode] = useState<"menu" | "new" | "load" | "playing">("menu");
+  const [saves, setSaves] = useState<
+    { id: string; seed: number; version: number; updated_at: string }[]
+  >([]);
   const flushing = useRef(false);
 
   // ======================
-  // INICIA O JOGO
+  // FUNÇÕES DE MENU
+  // ======================
+  async function startNewGame() {
+    try {
+      setMenuMode("new");
+      setLoading(true);
+      setError(null);
+
+      const s = await gc.newGame();
+      if (s) {
+        setState({ ...s });
+        setMenuMode("playing");
+      } else {
+        setError("⚠️ Falha ao iniciar o jogo.");
+      }
+    } catch (err) {
+      console.error("Erro ao iniciar jogo:", err);
+      setError("❌ Problema de conexão com o servidor.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadSaves() {
+    try {
+      setMenuMode("load");
+      setLoading(true);
+      setError(null);
+
+      const res = await fetch("http://localhost:8000/api/list-saves");
+      const json = await res.json();
+      if (json.ok) {
+        setSaves(json.saves || []);
+      } else {
+        setError("❌ Erro ao listar saves.");
+      }
+    } catch (err) {
+      console.error(err);
+      setError("❌ Erro ao buscar saves.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loadGame(saveId: string) {
+    try {
+      setLoading(true);
+      const res = await fetch("http://localhost:8000/api/load-game", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ save_id: saveId }),
+      });
+      const json = await res.json();
+      if (json.ok && json.full_state) {
+        gc.saveId = saveId;
+        gc.state = json.full_state;
+        setState(json.full_state);
+        setMenuMode("playing");
+      } else {
+        setError("⚠️ Save não encontrado.");
+      }
+    } catch (err) {
+      console.error(err);
+      setError("❌ Falha ao carregar jogo.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  // ======================
+  // CONTROLE DE INPUT
   // ======================
   useEffect(() => {
-    (async () => {
-      try {
-        setLoading(true);
-        setError(null);
-
-        // se demorar mais de 3s, mostra aviso
-        const timeout = setTimeout(() => {
-          setError("⏳ Conectando ao servidor...");
-        }, 3000);
-
-        const s = await gc.newGame();
-        clearTimeout(timeout);
-
-        if (s) {
-          setState({ ...s });
-          setLoading(false);
-        } else {
-          setError("⚠️ Falha ao iniciar o jogo.");
-        }
-      } catch (err) {
-        console.error("Erro ao iniciar jogo:", err);
-        setError("❌ Problema de conexão com o servidor.");
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
-
-  // input principal
-  useEffect(() => {
     const onKey = async (e: KeyboardEvent) => {
-      if (!state || !gc.state || !gc.saveId) return;
+      if (menuMode !== "playing" || !state || !gc.state || !gc.saveId) return;
 
-      // Bloqueia movimento normal durante combate
       if (state.in_combat && !["attack", "defend", "flee"].includes(e.key.toLowerCase())) {
         return;
       }
@@ -56,11 +99,22 @@ export default function App() {
       let acted = false;
       const key = e.key.toLowerCase();
 
-      if (["arrowup", "w"].includes(key)) { gc.queue({ type: "MOVE", dx: 0, dy: -1 }); acted = true; }
-      else if (["arrowdown", "s"].includes(key)) { gc.queue({ type: "MOVE", dx: 0, dy: 1 }); acted = true; }
-      else if (["arrowleft", "a"].includes(key)) { gc.queue({ type: "MOVE", dx: -1, dy: 0 }); acted = true; }
-      else if (["arrowright", "d"].includes(key)) { gc.queue({ type: "MOVE", dx: 1, dy: 0 }); acted = true; }
-      else if ([".", " "].includes(key)) { gc.queue({ type: "WAIT" }); acted = true; }
+      if (["arrowup", "w"].includes(key)) {
+        gc.queue({ type: "MOVE", dx: 0, dy: -1 });
+        acted = true;
+      } else if (["arrowdown", "s"].includes(key)) {
+        gc.queue({ type: "MOVE", dx: 0, dy: 1 });
+        acted = true;
+      } else if (["arrowleft", "a"].includes(key)) {
+        gc.queue({ type: "MOVE", dx: -1, dy: 0 });
+        acted = true;
+      } else if (["arrowright", "d"].includes(key)) {
+        gc.queue({ type: "MOVE", dx: 1, dy: 0 });
+        acted = true;
+      } else if ([".", " "].includes(key)) {
+        gc.queue({ type: "WAIT" });
+        acted = true;
+      }
 
       if (acted) {
         setState(gc.state ? { ...gc.state } : null);
@@ -78,7 +132,7 @@ export default function App() {
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [state]);
+  }, [state, menuMode]);
 
   // ======================
   // AUTO RELOAD AO MORRER 💀
@@ -95,9 +149,45 @@ export default function App() {
   }, [state?.game_over, state?.reload_after]);
 
   // ======================
+  // TELAS DO MENU
+  // ======================
+  if (menuMode === "menu") {
+    return (
+      <div style={{ textAlign: "center", color: "#0f0", marginTop: "20vh" }}>
+        <h1>🧙 ASCII Rogue</h1>
+        <button onClick={startNewGame} style={btnStyle}>🆕 Novo Jogo</button>
+        <button onClick={loadSaves} style={btnStyle}>💾 Carregar Jogo</button>
+      </div>
+    );
+  }
+
+  if (menuMode === "load") {
+    return (
+      <div style={{ textAlign: "center", color: "#0f0", marginTop: "15vh" }}>
+        <h2>💾 Seus Saves</h2>
+        {loading && <p>⏳ Carregando...</p>}
+        {!loading && saves.length === 0 && <p>Nenhum save encontrado.</p>}
+        <ul style={{ listStyle: "none", padding: 0 }}>
+          {saves.map((s) => (
+            <li key={s.id} style={{ margin: "10px 0" }}>
+              <button
+                onClick={() => loadGame(s.id)}
+                style={{ ...btnStyle, width: "60%" }}
+              >
+                {s.id.substring(0, 12)} | Seed {s.seed} | Turno {s.version} | {s.updated_at}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <button onClick={() => setMenuMode("menu")} style={btnStyle}>⬅️ Voltar</button>
+      </div>
+    );
+  }
+
+  // ======================
   // TELAS DE ESTADO (loading / erro / game over)
   // ======================
-  if (loading) {
+  if (loading && menuMode !== "menu" && menuMode !== "load") {
     return (
       <div style={{ color: "#0f0", textAlign: "center", marginTop: "20vh" }}>
         ⏳ Carregando...
@@ -119,13 +209,7 @@ export default function App() {
         <br />
         <button
           onClick={() => window.location.reload()}
-          style={{
-            background: "none",
-            color: "#0f0",
-            border: "1px solid #0f0",
-            marginTop: "20px",
-            cursor: "pointer",
-          }}
+          style={btnStyle}
         >
           🔄 Tentar novamente
         </button>
@@ -223,9 +307,7 @@ export default function App() {
 
   const hp = state.player.hp ?? 0;
   const turn = state.state_version ?? 0;
-  const log = Array.isArray(state.log)
-    ? state.log.slice(-10).join("\n")
-    : "";
+  const log = Array.isArray(state.log) ? state.log.slice(-10).join("\n") : "";
 
   return (
     <div className="app-container">
@@ -250,3 +332,17 @@ export default function App() {
     </div>
   );
 }
+
+// ======================
+// ESTILO BASE DOS BOTÕES
+// ======================
+const btnStyle: React.CSSProperties = {
+  background: "none",
+  border: "1px solid #0f0",
+  color: "#0f0",
+  fontSize: "18px",
+  padding: "10px 20px",
+  margin: "10px",
+  cursor: "pointer",
+  fontFamily: "Courier New, monospace",
+};

@@ -2,23 +2,28 @@
 namespace Engine;
 
 use Storage\FileStorage;
+use Storage\DbStorage;
 
 final class Game
 {
-    private FileStorage $storage;
-    private const VIEW_SIZE = 15;
-    private const START_POS = 500;
-    private const START_HP = 10;
+    private FileStorage|DbStorage $storage;
+    private ?string $saveId = null;
+    private const VIEW_SIZE = 15;   // tamanho da janela visível do mapa
+    private const START_POS = 500;  // posição inicial do jogador
+    private const START_HP  = 10;   // HP inicial do jogador
 
-    public function __construct(FileStorage $storage)
+    public function __construct(FileStorage|DbStorage $storage, ?string $saveId = null)
     {
         $this->storage = $storage;
+        $this->saveId = $saveId;
     }
 
     /** Cria um novo jogo e retorna o estado inicial */
     public function newGame(int $seed): array {
         $map = MapGenerator::generate($seed);
         $state = $this->createInitialState($map, $seed);
+
+        $saveId = $this->saveId ?? uniqid("save_", true);
         $this->storage->save($state);
 
         $visibleMap = MapGenerator::extractView(
@@ -30,7 +35,7 @@ final class Game
         );
 
         return GameResponse::ok()
-            ->saveId(uniqid("save_", true))
+            ->saveId($saveId)
             ->fullState([
                 'player' => [
                     'x' => self::START_POS,
@@ -46,24 +51,37 @@ final class Game
     }
 
     /** Processa o turno do jogador */
-    public function processTurn(array $data): array
-    {
+    public function processTurn(array $data): array {
         $state = $this->storage->load();
         if (!$state) {
             return ["ok" => false, "error" => "no_saved_state"];
         }
+
+        // 🔧 Garante integridade mínima do estado (importante para saves antigos)
+        $state["player"]   = $state["player"]   ?? ["x" => self::START_POS, "y" => self::START_POS, "hp" => self::START_HP];
+        $state["map"]      = $state["map"]      ?? MapGenerator::generate($state["seed"] ?? random_int(1, 999999));
+        $state["log"]      = $state["log"]      ?? [];
+        $state["enemies"]  = $state["enemies"]  ?? [];
+        $state["powerups"] = $state["powerups"] ?? [];
+        $state["seed"]     = $state["seed"]     ?? random_int(1, 999999);
+        $state["state_version"] = $state["state_version"] ?? 1;
+        $state["in_combat"] = $state["in_combat"] ?? false;
+
         $state["__storage"] = $this->storage;
         $actions = $data["actions"] ?? [];
 
-        if ($state["in_combat"] ?? false) {
+        // 👊 Se estiver em combate, encaminha pro sistema de combate
+        if ($state["in_combat"]) {
             return CombatSystem::handleCombat($state, $actions);
         }
 
+        // 🚶 Movimentação e eventos normais
         $state = $this->applyPlayerActions($state, $actions);
         $state = MapGenerator::spawnEntities($state);
         $state = CombatSystem::moveEnemies($state);
         $state = CombatSystem::checkEngagement($state);
 
+        // 🔁 Atualiza versão e salva
         $state["state_version"]++;
         $visibleMap = MapGenerator::renderVisibleMap($state);
         $this->storage->save($state);
